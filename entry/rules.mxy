@@ -1,0 +1,116 @@
+// The schema rules (docs/schema.md). `moxy publish --check` applies the same
+// ones; a change here needs the same change in moxy's src/cli/pkg/rules.mxy.
+// Values from an entry reach git and a shell in the client, so these character
+// sets also keep them safe to quote.
+
+namespace rules {
+  bool lower(char c) { return c >= 'a' && c <= 'z'; }
+  bool alnum(char c) { return lower(c) || (c >= 'A' && c <= 'Z') || version::digit(c); }
+
+  bool all_of(string s, string extra) {
+    for c in s.chars() {
+      if (!alnum(c) && !extra.contains(string(c))) return false;
+    }
+    return true;
+  }
+
+  string[] reserved() {
+    return ["moxy", "std", "core", "runtime", "test", "tests", "packages", "build", "src", "main", "goose", "examples", "lib", "index"];
+  }
+
+  // lowercase letters and digits, starting with a letter, 2 to 40 characters
+  bool name(string s) {
+    if (s.len < 2 || s.len > 40 || !lower(s[0])) return false;
+    for c in s.chars() {
+      if (!lower(c) && !version::digit(c)) return false;
+    }
+    return true;
+  }
+
+  // a GitHub login: letters, digits and single inner hyphens, up to 39 characters
+  bool login(string s) {
+    if (s.len == 0 || s.len > 39 || s.starts_with("-") || s.ends_with("-") || s.contains("--")) return false;
+    return all_of(s, "-");
+  }
+
+  bool tag(string s) {
+    if (s.len == 0 || s.len > 100) return false;
+    if (s.starts_with("-") || s.starts_with(".") || s.starts_with("/") || s.ends_with("/") || s.ends_with(".")) return false;
+    if (s.contains("..") || s.contains("//") || s.ends_with(".lock")) return false;
+    return all_of(s, "._/+-");
+  }
+
+  bool sha(string s) {
+    if (s.len != 40) return false;
+    for c in s.chars() {
+      if (!version::digit(c) && !(c >= 'a' && c <= 'f')) return false;
+    }
+    return true;
+  }
+
+  // https://host/path, nothing a shell or git would treat specially
+  bool repository(string s) {
+    if (!s.starts_with("https://") || s.len > 200 || s.ends_with("/")) return false;
+    string rest = s.slice(8, s.len);
+    long slash = rest.find("/");
+    if (slash <= 0 || slash == rest.len - 1) return false;
+    string host = rest.slice(0, slash);
+    string path = rest.slice(slash, rest.len);
+    if (!host.contains(".") || !all_of(host, ".-") || host.starts_with(".") || host.starts_with("-")) return false;
+    return all_of(path, "/._~-") && !path.contains("..") && !path.contains("//");
+  }
+
+  bool license(string s) { return s.len > 0 && s.len <= 64 && all_of(s, ".+-() "); }
+
+  bool keyword(string s) {
+    if (s.len == 0 || s.len > 24 || s.starts_with("-")) return false;
+    for c in s.chars() {
+      if (!lower(c) && !version::digit(c) && c != '-') return false;
+    }
+    return true;
+  }
+
+  // the problems with an entry; `file` is its file name, or ""
+  string[] check(entry::Entry e, string file) {
+    string[] out = [];
+    if (!name(e.name)) out.push("name '\(e.name)' must be 2 to 40 lowercase letters and digits, starting with a letter");
+    else if (reserved().contains(e.name)) out.push("name '\(e.name)' is reserved");
+    if (file.len > 0 && file != e.name + ".yaml") out.push("the file is \(file), but the name says \(e.name).yaml");
+    if (e.description.len == 0) out.push("description is missing");
+    else if (e.description.len > 200 || e.description.contains("\n")) out.push("description must be one line of at most 200 characters");
+    if (!repository(e.repository)) out.push("repository '\(e.repository)' must be an https URL such as https://github.com/user/name");
+    if (!license(e.license)) out.push("license '\(e.license)' must be an SPDX expression such as MIT or Apache-2.0");
+    if (e.keywords.len > 8) out.push("at most 8 keywords");
+    for i in 0..e.keywords.len {
+      string k = e.keywords[i];
+      if (!keyword(k)) out.push("keyword '\(k)' must be lowercase letters, digits and '-', at most 24");
+      else if (e.keywords.slice(0, i).contains(k)) out.push("keyword '\(k)' is listed twice");
+    }
+    if (e.owners.len == 0) out.push("owners must list at least one GitHub login");
+    if (e.owners.len > 10) out.push("at most 10 owners");
+    string[] seen = [];
+    for o in e.owners {
+      if (!login(o)) out.push("owner '\(o)' is not a GitHub login");
+      else if (seen.contains(o.lower())) out.push("owner '\(o)' is listed twice");
+      seen.push(o.lower());
+    }
+    if (e.versions.len == 0) out.push("versions must list at least one version");
+    for i in 0..e.versions.len {
+      entry::Version v = e.versions[i];
+      string label = v.version.len > 0 ? v.version : "versions.\(i)";
+      bool ok = version::valid(v.version);
+      if (!ok) out.push("version '\(v.version)' must be MAJOR.MINOR.PATCH, optionally with -prerelease");
+      if (!tag(v.tag)) out.push("\(label): tag '\(v.tag)' is missing or not a valid tag name");
+      if (!sha(v.commit)) out.push("\(label): commit '\(v.commit)' must be the full 40-character lowercase sha");
+      if (v.moxy.len > 0 && !version::valid(v.moxy)) out.push("\(label): moxy '\(v.moxy)' must be a version such as 0.5.0");
+      for j in 0..i {
+        if (e.versions[j].version == v.version) out.push("version \(v.version) is listed twice");
+        if (e.versions[j].tag == v.tag) out.push("tag \(v.tag) is listed twice");
+      }
+      if (i > 0 && ok && version::valid(e.versions[i - 1].version) && version::cmp(e.versions[i - 1].version, v.version) < 0) {
+        out.push("versions must be listed newest first (\(v.version) comes before \(e.versions[i - 1].version))");
+      }
+    }
+    return out;
+  }
+}

@@ -1,0 +1,14 @@
+# written by hand: plain scalars, flow lists, a flow mapping, comments
+---
+name: stats2   # the name
+description: Descriptive statistics, it's small
+repository: https://gitlab.com/someone/stats2
+license: Apache-2.0 OR MIT
+keywords: [math, numbers, statistics]
+owners: [Someone]
+versions:
+- {version: 1.0.0, tag: 1.0.0, commit: abcdefabcdefabcdefabcdefabcdefabcdefabcd}
+- version: 0.1.0
+  tag: 'v0.1.0'
+  commit: "0123456789012345678901234567890123456789"
+  yanked: false

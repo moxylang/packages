@@ -1,0 +1,96 @@
+#!/usr/bin/env moxy
+// Checks the index: every entry against the schema, and with --base, what a
+// pull request changes against the entries on main.
+//
+//   moxy check/validate.mxys [--root dir] [--base dir] [--author login]
+//                            [--remote none|changed|all] [files...]
+//
+// --root     the checkout to check (default: this repository)
+// --base     a checkout of the branch the pull request targets; enables the
+//            ownership and history rules
+// --author   the pull request's author, checked against the entry's owners
+// --remote   which versions to look up with `git ls-remote`: none, the ones a
+//            pull request adds or moves (changed, the default with --base), or all
+//
+// CI runs this script from the base branch's checkout, never the pull request's,
+// so a pull request can't change the rules it is checked by.
+#include "std/process.mxy"
+#include "std/io.mxy"
+#include "../entry/index.mxy"
+#include "remote.mxy"
+#include "history.mxy"
+
+string here = path_parent(path_normalize(path_join(fs::current_dir().unwrap(), args[0])))!;
+string root = path_parent(here)!;
+string base = "";
+string author = "";
+string lookup = "";
+string[] only = [];
+for (long i = 1; i < args.len; i++) {
+  string a = args[i];
+  if ((a == "--root" || a == "--base" || a == "--author" || a == "--remote") && i + 1 < args.len) {
+    string v = args[i + 1];
+    i++;
+    if (a == "--root") root = v;
+    else if (a == "--base") base = v;
+    else if (a == "--author") author = v;
+    else lookup = v;
+  } else if (a.starts_with("-")) {
+    eprintln("usage: moxy check/validate.mxys [--root dir] [--base dir] [--author login] [--remote none|changed|all] [files...]");
+    return a == "--help" || a == "-h" ? 0 : 2;
+  } else {
+    only.push(a);
+  }
+}
+if (lookup == "") lookup = base.len > 0 ? "changed" : "none";
+if (lookup != "none" && lookup != "changed" && lookup != "all") {
+  eprintln("--remote must be none, changed or all");
+  return 2;
+}
+bool annotate = (process::env_get("GITHUB_ACTIONS") ?? "") == "true";
+long problems = 0;
+
+// one line per problem, and a GitHub annotation on the file in CI
+void report(string rel, string msg, bool annotate, long *problems) {
+  eprintln("\(rel): \(msg)");
+  if (annotate) print("::error file=\(rel)::\(msg.replace("\n", " "))");
+  (*problems)++;
+}
+
+string[] files = only.len > 0 ? only : entry::files(root);
+map[string, entry::Entry] head = {};
+for f in files {
+  string rel = "packages/" + (path_file_name(f) ?? f);
+  entry::Read r = entry::load(f);
+  for p in r.problems { report(rel, p, annotate, &problems); }
+  if (r.parsed) head[path_file_name(f) ?? f] = r.e;
+}
+
+map[string, entry::Entry] old = {};
+if (base.len > 0) {
+  for f in entry::files(base) {
+    entry::Read r = entry::load(f);
+    if (r.parsed) old[path_file_name(f) ?? f] = r.e;
+  }
+  for c in history::compare(old, head, author, only.len == 0) { report(c.file, c.msg, annotate, &problems); }
+  if (author.len == 0) eprintln("note: no --author, so ownership wasn't checked");
+}
+
+long looked = 0;
+if (lookup != "none") {
+  for name in head.keys() {
+    entry::Entry e = head[name];
+    entry::Version[] vs = lookup == "all" ? e.versions : history::changed_versions(old.get_or(name, null), e);
+    if (vs.len == 0) continue;
+    looked += vs.len;
+    for msg in remote::verify(e.repository, vs) { report("packages/" + name, msg, annotate, &problems); }
+  }
+}
+
+string summary = "\(files.len) entr\(files.len == 1 ? "y" : "ies") checked";
+if (lookup != "none") summary += ", \(looked) version\(looked == 1 ? "" : "s") looked up";
+if (problems > 0) {
+  eprintln("\(summary): \(problems) problem\(problems == 1 ? "" : "s")");
+  return 1;
+}
+print("\(summary): ok");

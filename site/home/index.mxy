@@ -1,0 +1,74 @@
+// The home page: what the index is, a search box, and every package. The list
+// is in the HTML, so it reads without the script; the script filters it.
+#include "../layout/index.mxy"
+#include "../../entry/index.mxy"
+
+namespace home {
+  string version_of(entry::Entry e) {
+    long at = entry::latest(e);
+    return at >= 0 ? e.versions[at].version : "";
+  }
+
+  string row(entry::Entry e) {
+    string[] words = [e.name, e.description];
+    for k in e.keywords { words.push(k); }
+    string find = words.join(" ").lower();
+    string keys = "";
+    for k in e.keywords { keys += "<span class=\"kw\">\(util::esc(k))</span>"; }
+    return "<li data-find=\"\(util::esc(find))\"><a href=\"/packages/\(e.name)\">"
+      "<span class=\"pkg-name\">\(e.name)</span>"
+      "<span class=\"pkg-ver\">\(util::esc(version_of(e)))</span>"
+      "<span class=\"pkg-desc\">\(util::esc(e.description))</span>"
+      + (keys.len > 0 ? "<span class=\"pkg-kws\">\(keys)</span>" : "")
+      + "</a></li>";
+  }
+
+  string list(entry::Entry[] entries) {
+    if (entries.len == 0) {
+      return "<div class=\"empty\">\n"
+        "<p class=\"label\">0 packages</p>\n"
+        "<p>No packages are published yet. The first one could be yours: <a href=\"/publish\">publish a package</a>.</p>\n"
+        "</div>";
+    }
+    string rows = "";
+    for e in entries { rows += row(e) + "\n"; }
+    string n = entries.len == 1 ? "1 package" : "\(entries.len) packages";
+    return "<form class=\"find\" role=\"search\" action=\"/\" data-find hidden>\n"
+      "<label class=\"label\" for=\"q\">Search \(n)</label>\n"
+      "<input id=\"q\" name=\"q\" type=\"search\" placeholder=\"Name, description or keyword\" autocomplete=\"off\" spellcheck=\"false\">\n"
+      "<p class=\"find-status\" aria-live=\"polite\"></p>\n"
+      "</form>\n"
+      "<p class=\"label count\">\(n)</p>\n"
+      "<ul class=\"pkgs\">\n\(rows)</ul>";
+  }
+
+  void build_page(site::Config c, assets::Assets a, entry::Entry[] entries) {
+    string install = panel(Panel{ .label = cmd("moxy add <name>"), .lang = "sh", .code = "moxy search json\nmoxy add geom\nmoxy add geom@0.2.0", .cls = "src" });
+    string main = "<section class=\"hero\" aria-labelledby=\"hero-title\">\n"
+      "<div class=\"wrap\">\n"
+      "<div class=\"hero-text\">\n"
+      "<p class=\"label\">The package index for <a href=\"\(site::moxy())\">Moxy</a></p>\n"
+      "<h1 id=\"hero-title\">Packages</h1>\n"
+      "<div class=\"hero-side\">\n"
+      "<p class=\"lede\">Libraries for Moxy, the superset of C. Each package lives in its own git repository; the index maps a name to it and pins every version to an exact commit, so <code>moxy add</code> gives the same code every time.</p>\n"
+      "<p class=\"actions\"><a class=\"btn primary\" href=\"/publish\">Publish a package</a><a class=\"btn\" href=\"\(site::github())\">The index on GitHub</a></p>\n"
+      "</div>\n"
+      "</div>\n"
+      "</div>\n"
+      "</section>\n"
+      "<section class=\"browse\" aria-label=\"Packages\">\n"
+      "<div class=\"wrap browse-grid\">\n"
+      "<div class=\"browse-list\">\n\(list(entries))\n</div>\n"
+      "<aside class=\"browse-side\">\(install)<p class=\"note\">The dependency goes into <code>moxy.yaml</code> as an ordinary git dependency, pinned in <code>moxy.lock</code>. Builds never contact the index.</p></aside>\n"
+      "</div>\n"
+      "</section>";
+    util::write(c, "/index.html", layout::shell(c, a, layout::Shell{
+      .path = "/",
+      .title = site::name(),
+      .description = "The package index for Moxy: search libraries and add them with moxy add.",
+      .section = "home",
+      .body_class = "home",
+      .main = main,
+    }));
+  }
+}

@@ -1,0 +1,25 @@
+name: "geom"
+description: "2D geometry \"primitives\": points, lines and polygons"
+repository: "https://github.com/user/geom"
+license: "MIT"
+keywords:
+  - "geometry"
+  - "math"
+owners:
+  - "user"
+  - "other-user"
+versions:
+  - version: "0.10.0"
+    tag: "v0.10.0"
+    commit: "9b7e44c2d1f0e8a7b6c5d4e3f2a1b0c9d8e7f6a5"
+    moxy: "0.5.0"
+  - version: "0.10.0-rc.10"
+    tag: "v0.10.0-rc.10"
+    commit: "1111111111111111111111111111111111111111"
+  - version: "0.10.0-rc.9"
+    tag: "v0.10.0-rc.9"
+    commit: "2222222222222222222222222222222222222222"
+  - version: "0.9.0"
+    tag: "v0.9.0"
+    commit: "3f2c0a1d9e8b7c6a5f4e3d2c1b0a9f8e7d6c5b4a"
+    yanked: true

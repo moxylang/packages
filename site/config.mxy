@@ -1,0 +1,35 @@
+// Where things are, and the few facts every page shares.
+#include "std/fs.mxy"
+#include "std/os.mxy"
+#include "std/path.mxy"
+
+namespace site {
+  string name() { return "Moxy packages"; }
+  string origin() { return "https://packages.moxy.codes"; }
+  string moxy() { return "https://moxy.codes"; }
+  string github() { return "https://github.com/moxylang/packages"; }
+  string gh_blob() { return "https://github.com/moxylang/packages/blob/main/"; }
+  string gh_tree() { return "https://github.com/moxylang/packages/tree/main/"; }
+
+  struct Config {
+    string here; // site/
+    string root; // the repository
+    string out; // where the site is written
+  }
+
+  // the absolute form of p, which needn't exist yet
+  string absolute(string p) {
+    if (path_is_abs(p)) return path_normalize(p);
+    return path_normalize(path_join(fs::current_dir().unwrap(), p));
+  }
+
+  // `script` is this script's path as it was run; `out` is the output directory, or ""
+  Config config(string script, string out) {
+    string here = path_parent(absolute(script))!;
+    return Config{
+      .here = here,
+      .root = path_parent(here)!,
+      .out = absolute(out.len > 0 ? out : path_join(here, "dist")),
+    };
+  }
+}

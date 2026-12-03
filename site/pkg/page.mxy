@@ -1,0 +1,79 @@
+// A package's page: what it is, the line that adds it, its versions with the
+// commits they are pinned to, and where its code and README live.
+#include "../home/index.mxy"
+
+namespace pkg {
+  // a link into the repository on hosts whose URL layout is known, else ""
+  string browse(string repo, string kind, string ref) {
+    bool github = repo.starts_with("https://github.com/");
+    bool codeberg = repo.starts_with("https://codeberg.org/");
+    bool gitlab = repo.starts_with("https://gitlab.com/");
+    if (!github && !codeberg && !gitlab) return "";
+    string base = repo.ends_with(".git") ? repo.slice(0, repo.len - 4) : repo;
+    if (kind == "commit") return base + (gitlab ? "/-/commit/" : "/commit/") + ref;
+    if (codeberg) return base + "/src/tag/" + ref;
+    return base + (gitlab ? "/-/tree/" : "/tree/") + ref;
+  }
+
+  string linked(string href, string text) {
+    return href.len > 0 ? "<a href=\"\(util::esc(href))\">\(text)</a>" : text;
+  }
+
+  string versions(entry::Entry e) {
+    string rows = "";
+    for v in e.versions {
+      string state = v.yanked ? "<span class=\"yanked\">yanked</span>" : "";
+      string tag = linked(browse(e.repository, "tree", v.tag), "<code>\(util::esc(v.tag))</code>");
+      string commit = linked(browse(e.repository, "commit", v.commit), "<code title=\"\(v.commit)\">\(v.commit.slice(0, 12))</code>");
+      string moxy = v.moxy.len > 0 ? util::esc(v.moxy) : "";
+      rows += "<tr\(v.yanked ? " class=\"is-yanked\"" : "")><td>\(util::esc(v.version)) \(state)</td><td>\(tag)</td><td>\(commit)</td><td>\(moxy)</td></tr>\n";
+    }
+    return "<table class=\"versions\">\n<thead><tr><th>Version</th><th>Tag</th><th>Commit</th><th>Needs moxy</th></tr></thead>\n<tbody>\n\(rows)</tbody>\n</table>";
+  }
+
+  string fact(string term, string value) { return "<div><dt class=\"label\">\(term)</dt><dd>\(value)</dd></div>"; }
+
+  string page(entry::Entry e) {
+    long at = entry::latest(e);
+    string latest = at >= 0 ? e.versions[at].version : "";
+    string add = at >= 0 ? "moxy add \(e.name)" : "# every version is yanked";
+    string repo = "<a href=\"\(util::esc(e.repository))\">\(util::esc(e.repository.slice(8, e.repository.len)))</a>";
+    string owners = "";
+    for o in e.owners { owners += (owners.len > 0 ? ", " : "") + "<a href=\"https://github.com/\(o)\">\(o)</a>"; }
+    string kws = "";
+    for k in e.keywords { kws += "<span class=\"kw\">\(util::esc(k))</span>"; }
+    string readme_href = at >= 0 ? browse(e.repository, "tree", e.versions[at].tag) : "";
+    if (readme_href.len == 0) readme_href = e.repository;
+    string facts = fact("Repository", repo) + fact("License", util::esc(e.license)) + fact("Owners", owners)
+      + (kws.len > 0 ? fact("Keywords", "<span class=\"pkg-kws\">\(kws)</span>") : "");
+    return "<div class=\"wrap pkg\">\n"
+      "<p class=\"label\"><a href=\"/\">Packages</a> <span aria-hidden=\"true\">/</span> \(e.name)</p>\n"
+      "<h1>\(e.name) <span class=\"pkg-ver\">\(util::esc(latest))</span></h1>\n"
+      "<p class=\"lede\">\(util::esc(e.description))</p>\n"
+      "<div class=\"pkg-grid\">\n"
+      "<div class=\"pkg-main\">\n"
+      "\(home::panel(home::Panel{ .label = "Add it to a project", .lang = "sh", .code = add, .cls = "src" }))\n"
+      "<h2 id=\"versions\">Versions</h2>\n"
+      "<p class=\"note\">Each version is pinned to the commit its tag pointed at when it was published; <code>moxy add</code> refuses a tag that has moved since.</p>\n"
+      "\(versions(e))\n"
+      "<h2 id=\"readme\">Documentation</h2>\n"
+      "<p>The README and the source are in the package's repository: <a href=\"\(util::esc(readme_href))\">\(e.name)\(latest.len > 0 ? " " + util::esc(latest) : "") on \(util::esc(e.repository.slice(8, e.repository.len).split("/")[0]))</a>.</p>\n"
+      "</div>\n"
+      "<dl class=\"pkg-facts\">\(facts)</dl>\n"
+      "</div>\n"
+      "<p class=\"edit\"><a href=\"\(site::gh_blob())packages/\(e.name).yaml\">This entry on GitHub</a></p>\n"
+      "</div>";
+  }
+
+  void build(site::Config c, assets::Assets a, entry::Entry[] entries) {
+    for e in entries {
+      util::write(c, "/packages/\(e.name).html", layout::shell(c, a, layout::Shell{
+        .path = "/packages/\(e.name)",
+        .title = e.name,
+        .description = e.description,
+        .section = "",
+        .main = page(e),
+      }));
+    }
+  }
+}

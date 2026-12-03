@@ -1,0 +1,94 @@
+# Checks the index: every pull request against the rules on the base branch,
+# every push to main, and once a week every published tag.
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the index
+        uses: actions/checkout@v4
+        with:
+          path: packages
+          fetch-depth: 0
+
+      # the rules a pull request is checked by come from the branch it targets
+      - name: Check out the base branch
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+
+      # beside the index: the site borrows ../moxy/site
+      - name: Check out moxy
+        uses: actions/checkout@v4
+        with:
+          repository: moxylang/moxy
+          path: moxy
+          submodules: recursive
+
+      - name: Build moxy
+        run: make -C moxy -j4
+
+      - name: Check the pull request
+        if: github.event_name == 'pull_request'
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          V=base/check/validate.mxys
+          # the pull request that adds the validator has no base copy of it
+          [ -f "$V" ] || V=packages/check/validate.mxys
+          moxy/build/moxy "$V" --root packages --base base --author "$AUTHOR"
+          other=$(git -C packages diff --name-only "$BASE_SHA" HEAD -- . ':(exclude)packages/')
+          if [ -n "$other" ]; then
+            echo "::notice::This pull request changes files outside packages/, which a maintainer reviews: $(echo $other)"
+          fi
+
+      - name: Check every entry
+        if: github.event_name != 'pull_request' && github.event_name != 'schedule'
+        run: moxy/build/moxy packages/check/validate.mxys
+
+      - name: Look up every published tag
+        if: github.event_name == 'schedule'
+        run: moxy/build/moxy packages/check/validate.mxys --remote all
+
+      # the client's libyaml reader must agree with the validator's
+      - name: Check with moxy publish --check
+        run: |
+          if ! moxy/build/moxy publish --help | grep -q -- --check; then
+            echo "this moxy has no publish --check yet; skipped"
+          elif ls packages/packages/*.yaml >/dev/null 2>&1; then
+            moxy/build/moxy publish --check packages/packages
+          fi
+
+      - name: Test the validator
+        if: github.event_name != 'schedule'
+        run: make -C packages test MOXY=../moxy/build/moxy
+
+      - name: Build the site
+        if: github.event_name != 'schedule'
+        run: |
+          make -C packages site MOXY=../moxy/build/moxy
+          make -C packages site-check MOXY=../moxy/build/moxy
+
+      - name: Keep the site
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: packages/site/dist
+          retention-days: 14

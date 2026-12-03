@@ -1,0 +1,384 @@
+// The YAML that index entries use, read into flat paths: `name`, `keywords.0`,
+// `versions.1.tag`. Block mappings and sequences, plain, single- and
+// double-quoted scalars, one-line flow lists and maps, and comments. Anchors,
+// tags, block scalars and multi-line flow collections are errors: no entry
+// needs them, and `moxy publish` never writes them. The moxy client reads the
+// same files with libyaml; CI runs both on every entry.
+
+namespace yaml {
+  struct Doc {
+    map[string, string] kinds; // path -> "map", "seq" or "str", in document order
+    map[string, string] vals; // path -> the text of a scalar
+    string error; // "" when the text parsed
+  }
+
+  struct Line {
+    long no; // 1-based
+    long indent;
+    string text; // without indentation or comment
+  }
+
+  struct Parser {
+    Line[] lines;
+    long i;
+    Doc doc;
+  }
+
+  string join(string path, string key) { return path.len == 0 ? key : path + "." + key; }
+
+  void fail(Parser *p, long no, string msg) {
+    if (p->doc.error.len == 0) p->doc.error = "line \(no): \(msg)";
+  }
+
+  // text up to a comment: a # at the start or after a space, outside quotes
+  string strip_comment(string s) {
+    char quote = 0;
+    long i = 0;
+    while (i < s.len) {
+      char c = s[i];
+      if (quote != 0) {
+        if (c == '\\' && quote == '"') i++;
+        else if (c == quote) quote = 0;
+      } else if ((c == '"' || c == '\'') && (i == 0 || " [{,:".contains(string(s[i - 1])))) {
+        // a quote opens a quoted value only at the start of one; it's is plain
+        quote = c;
+      } else if (c == '#' && (i == 0 || s[i - 1] == ' ')) {
+        return s.slice(0, i);
+      }
+      i++;
+    }
+    return s;
+  }
+
+  Line[] lines_of(Parser *p, string text) {
+    Line[] out = [];
+    string[] raw = text.replace("\r\n", "\n").split("\n");
+    for n in 0..raw.len {
+      string l = raw[n];
+      long ind = 0;
+      while (ind < l.len && l[ind] == ' ') ind++;
+      if (ind < l.len && l[ind] == '\t') fail(p, n + 1, "tabs can't indent YAML");
+      string body = strip_comment(l.slice(ind, l.len)).trim();
+      if (body.len == 0 || (body == "---" && out.len == 0)) continue;
+      out.push(Line{ .no = n + 1, .indent = ind, .text = body });
+    }
+    return out;
+  }
+
+  int hexval(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  }
+
+  // a code point as UTF-8
+  string utf8(long c) {
+    char[] b = [];
+    if (c < 0x80) {
+      b.push((char)c);
+    } else if (c < 0x800) {
+      b.push((char)(0xC0 | (c >> 6)));
+      b.push((char)(0x80 | (c & 0x3F)));
+    } else if (c < 0x10000) {
+      b.push((char)(0xE0 | (c >> 12)));
+      b.push((char)(0x80 | ((c >> 6) & 0x3F)));
+      b.push((char)(0x80 | (c & 0x3F)));
+    } else {
+      b.push((char)(0xF0 | (c >> 18)));
+      b.push((char)(0x80 | ((c >> 12) & 0x3F)));
+      b.push((char)(0x80 | ((c >> 6) & 0x3F)));
+      b.push((char)(0x80 | (c & 0x3F)));
+    }
+    string out = "";
+    for ch in b { out += string(ch); }
+    return out;
+  }
+
+  // the end of the quoted scalar starting at s[at] (the index after its closing quote), or -1
+  long quoted_end(string s, long at) {
+    char q = s[at];
+    long i = at + 1;
+    while (i < s.len) {
+      if (q == '"' && s[i] == '\\') {
+        i += 2;
+        continue;
+      }
+      if (s[i] == q) {
+        if (q == '\'' && i + 1 < s.len && s[i + 1] == '\'') {
+          i += 2;
+          continue;
+        }
+        return i + 1;
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  // the value of a quoted scalar, s being exactly the quoted text
+  string unquote(Parser *p, long no, string s) {
+    string body = s.slice(1, s.len - 1);
+    if (s[0] == '\'') return body.replace("''", "'");
+    string out = "";
+    long i = 0;
+    while (i < body.len) {
+      char c = body[i];
+      if (c != '\\') {
+        out += string(c);
+        i++;
+        continue;
+      }
+      char e = i + 1 < body.len ? body[i + 1] : (char)0;
+      long digits = e == 'x' ? 2 : e == 'u' ? 4 : e == 'U' ? 8 : 0;
+      if (digits > 0) {
+        long v = 0;
+        for k in 0..digits {
+          int h = i + 2 + k < body.len ? hexval(body[i + 2 + k]) : -1;
+          if (h < 0) {
+            fail(p, no, "a bad \\\(string(e)) escape");
+            return out;
+          }
+          v = v * 16 + h;
+        }
+        out += utf8(v);
+        i += 2 + digits;
+        continue;
+      }
+      if (e == 'n') out += "\n";
+      else if (e == 't') out += "\t";
+      else if (e == 'r') out += "\r";
+      else if (e == '"' || e == '\\' || e == '/' || e == ' ') out += string(e);
+      else fail(p, no, "an unknown escape \\\(string(e))");
+      i += 2;
+    }
+    return out;
+  }
+
+  // the parts of a one-line flow collection's inside, split at top-level commas
+  string[] flow_items(Parser *p, long no, string inner) {
+    string[] out = [];
+    long depth = 0;
+    long from = 0;
+    long i = 0;
+    while (i < inner.len) {
+      char c = inner[i];
+      if (c == '"' || c == '\'') {
+        long e = quoted_end(inner, i);
+        if (e < 0) {
+          fail(p, no, "an unclosed quote");
+          return out;
+        }
+        i = e;
+        continue;
+      }
+      if (c == '[' || c == '{') depth++;
+      if (c == ']' || c == '}') depth--;
+      if (c == ',' && depth == 0) {
+        out.push(inner.slice(from, i).trim());
+        from = i + 1;
+      }
+      i++;
+    }
+    string last = inner.slice(from, inner.len).trim();
+    if (last.len > 0 || out.len > 0) out.push(last);
+    return out;
+  }
+
+  // where `key: value` splits: the index of the colon, or -1
+  long colon_of(string s) {
+    long i = 0;
+    if (s.len > 0 && (s[0] == '"' || s[0] == '\'')) {
+      i = quoted_end(s, 0);
+      if (i < 0) return -1;
+    }
+    while (i < s.len) {
+      if (s[i] == ':' && (i + 1 == s.len || s[i + 1] == ' ')) return i;
+      i++;
+    }
+    return -1;
+  }
+
+  string key_text(Parser *p, long no, string k) {
+    string t = k.trim();
+    if (t.len >= 2 && (t[0] == '"' || t[0] == '\'')) return unquote(p, no, t);
+    return t;
+  }
+
+  void put(Parser *p, long no, string path, string kind) {
+    if (p->doc.kinds.has(path)) fail(p, no, "'\(path)' appears twice");
+    p->doc.kinds[path] = kind;
+  }
+
+  void scalar(Parser *p, long no, string path, string text) {
+    put(p, no, path, "str");
+    string t = text.trim();
+    if (t.len == 0) {
+      p->doc.vals[path] = "";
+      return;
+    }
+    char c = t[0];
+    if (c == '"' || c == '\'') {
+      if (quoted_end(t, 0) != t.len) {
+        fail(p, no, "text after a quoted value, or an unclosed quote");
+        return;
+      }
+      p->doc.vals[path] = unquote(p, no, t);
+      return;
+    }
+    if (c == '&' || c == '*' || c == '!' || c == '|' || c == '>' || c == '%' || c == '@' || c == '`') {
+      fail(p, no, "'\(string(c))' (anchors, tags, block scalars) isn't used in index entries");
+      return;
+    }
+    if (colon_of(t) >= 0) {
+      fail(p, no, "a ': ' inside a plain value; quote it");
+      return;
+    }
+    p->doc.vals[path] = t;
+  }
+
+  void inline_value(Parser *p, long no, string path, string text) {
+    string t = text.trim();
+    if (t.starts_with("[") || t.starts_with("{")) {
+      bool seq = t[0] == '[';
+      if (!t.ends_with(seq ? "]" : "}")) {
+        fail(p, no, "a flow collection must end on its line");
+        return;
+      }
+      put(p, no, path, seq ? "seq" : "map");
+      string[] items = flow_items(p, no, t.slice(1, t.len - 1));
+      for k in 0..items.len {
+        string item = items[k];
+        if (item.len == 0) {
+          fail(p, no, "an empty item in a flow collection");
+          return;
+        }
+        if (seq) {
+          inline_value(p, no, join(path, "\(k)"), item);
+          continue;
+        }
+        long c = colon_of(item);
+        if (c < 0) {
+          fail(p, no, "a flow mapping item needs 'key: value'");
+          return;
+        }
+        inline_value(p, no, join(path, key_text(p, no, item.slice(0, c))), item.slice(c + 1, item.len));
+      }
+      return;
+    }
+    scalar(p, no, path, t);
+  }
+
+  bool is_item(string s) { return s == "-" || s.starts_with("- "); }
+
+  void block(Parser *p, string path, long indent);
+
+  // the value after `key:` or `-` with nothing on the line: a nested block, or empty
+  void nested(Parser *p, long no, string path, long indent) {
+    if (p->i < p->lines.len) {
+      Line next = p->lines[p->i];
+      if (next.indent > indent) {
+        block(p, path, next.indent);
+        return;
+      }
+    }
+    scalar(p, no, path, "");
+  }
+
+  void mapping(Parser *p, string path, long indent) {
+    put(p, p->lines[p->i].no, path, "map");
+    while (p->i < p->lines.len && p->doc.error.len == 0) {
+      Line l = p->lines[p->i];
+      if (l.indent < indent) return;
+      if (l.indent > indent) {
+        fail(p, l.no, "unexpected indentation");
+        return;
+      }
+      if (is_item(l.text)) return;
+      long c = colon_of(l.text);
+      if (c < 0) {
+        fail(p, l.no, "expected 'key: value'");
+        return;
+      }
+      string child = join(path, key_text(p, l.no, l.text.slice(0, c)));
+      string rest = l.text.slice(c + 1, l.text.len).trim();
+      p->i++;
+      if (rest.len == 0) {
+        // a sequence may sit at the key's own indentation
+        if (p->i < p->lines.len && p->lines[p->i].indent == indent && is_item(p->lines[p->i].text)) block(p, child, indent);
+        else nested(p, l.no, child, indent);
+      } else {
+        inline_value(p, l.no, child, rest);
+      }
+    }
+  }
+
+  void sequence(Parser *p, string path, long indent) {
+    put(p, p->lines[p->i].no, path, "seq");
+    long k = 0;
+    while (p->i < p->lines.len && p->doc.error.len == 0) {
+      Line l = p->lines[p->i];
+      if (l.indent != indent || !is_item(l.text)) {
+        if (l.indent > indent) fail(p, l.no, "unexpected indentation");
+        return;
+      }
+      string item = join(path, "\(k)");
+      k++;
+      string rest = l.text.slice(1, l.text.len);
+      long lead = 1;
+      while (lead < l.text.len && l.text[lead] == ' ') lead++;
+      rest = rest.trim();
+      if (rest.len == 0) {
+        p->i++;
+        nested(p, l.no, item, indent);
+      } else if (!rest.starts_with("[") && !rest.starts_with("{") && colon_of(rest) >= 0) {
+        // `- key: value` opens a mapping whose keys line up after the dash
+        p->lines[p->i] = Line{ .no = l.no, .indent = indent + lead, .text = rest };
+        mapping(p, item, indent + lead);
+      } else {
+        p->i++;
+        inline_value(p, l.no, item, rest);
+      }
+    }
+  }
+
+  void block(Parser *p, string path, long indent) {
+    if (is_item(p->lines[p->i].text)) sequence(p, path, indent);
+    else mapping(p, path, indent);
+  }
+
+  Doc parse(string text) {
+    Parser p = Parser{ .lines = [], .i = 0, .doc = Doc{ .kinds = {}, .vals = {}, .error = "" } };
+    p.lines = lines_of(&p, text);
+    if (p.doc.error.len > 0) return p.doc;
+    if (p.lines.len == 0) {
+      p.doc.error = "the file is empty";
+      return p.doc;
+    }
+    if (p.lines[0].indent != 0) fail(&p, p.lines[0].no, "the document must start at column 1");
+    else block(&p, "", 0);
+    if (p.doc.error.len == 0 && p.i < p.lines.len) fail(&p, p.lines[p.i].no, "unexpected text");
+    return p.doc;
+  }
+
+  // the kind at a path: "map", "seq", "str", or "" when absent
+  string kind(Doc d, string path) { return d.kinds.get_or(path, ""); }
+
+  // the direct children of a mapping, in order
+  string[] keys(Doc d, string path) {
+    string[] out = [];
+    string prefix = path.len == 0 ? "" : path + ".";
+    for k in d.kinds.keys() {
+      if (k.len == 0 || !k.starts_with(prefix)) continue;
+      string rest = k.slice(prefix.len, k.len);
+      if (rest.find(".") < 0) out.push(rest);
+    }
+    return out;
+  }
+
+  long count(Doc d, string path) {
+    long n = 0;
+    while (d.kinds.has(join(path, "\(n)"))) n++;
+    return n;
+  }
+}

@@ -1,0 +1,54 @@
+#!/usr/bin/env moxy
+// Builds packages.moxy.codes into site/dist (or the directory given) from the
+// entries in packages/, or in another checkout's with --root:
+//   ../moxy/build/moxy site/build.mxys [outdir] [--root dir]
+// It borrows moxy.codes' markdown renderer and highlighter from a moxy checkout
+// beside this repository (sibling.mxy). An entry that fails the schema stops
+// the build: what main holds has passed CI.
+#include "std/fmt.mxy"
+#include "std/jsonemit.mxy"
+#include "assets/index.mxy"
+#include "pages/index.mxy"
+#include "notfound/index.mxy"
+
+string out = "";
+string from = "";
+for (long i = 1; i < args.len; i++) {
+  if (args[i] == "--root" && i + 1 < args.len) {
+    from = site::absolute(args[i + 1]);
+    i++;
+  } else {
+    out = args[i];
+  }
+}
+site::Config c = site::config(args[0], out);
+entry::Entry[] entries = [];
+string[] problems = [];
+for f in entry::files(from.len > 0 ? from : c.root) {
+  entry::Read r = entry::load(f);
+  for p in r.problems { problems.push("\(path_file_name(f) ?? f): \(p)"); }
+  entries.push(r.e);
+}
+if (problems.len > 0) {
+  eprintln("invalid entries (run moxy check/validate.mxys):\n  " + problems.join("\n  "));
+  return 1;
+}
+
+if (fs::exists(c.out)) fs::remove_all(c.out).unwrap();
+assets::Assets a = assets::build(c);
+home::build_page(c, a, entries);
+pkg::build(c, a, entries);
+pages::build(c, a);
+notfound::build(c, a);
+
+// the list as data, for tools: name, description, newest version, repository
+string[] items = [];
+for e in entries {
+  string v = home::version_of(e);
+  items.push("{\"name\":" + json_quote(e.name) + ",\"description\":" + json_quote(e.description) + ",\"version\":" + json_quote(v)
+    + ",\"repository\":" + json_quote(e.repository) + ",\"license\":" + json_quote(e.license) + "}");
+}
+util::write(c, "index.json", "[" + items.join(",\n") + "]\n");
+util::write(c, "robots.txt", "User-agent: *\nAllow: /\n");
+
+print("built \(entries.len + 4) pages for \(entries.len) package\(entries.len == 1 ? "" : "s") into \(util::relative(c.out)): \(fmt_fixed((double)util::size(c.out) / 1024.0, 1)) KiB");

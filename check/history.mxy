@@ -1,0 +1,81 @@
+// What a pull request may change: an entry's owners decide, and a published
+// version keeps its tag and commit forever.
+
+namespace history {
+  struct Finding {
+    string file;
+    string msg;
+  }
+
+  bool owns(entry::Entry e, string login) {
+    for o in e.owners {
+      if (o.lower() == login.lower()) return true;
+    }
+    return false;
+  }
+
+  long find(entry::Entry e, string v) {
+    for i in 0..e.versions.len {
+      if (e.versions[i].version == v) return i;
+    }
+    return -1;
+  }
+
+  bool same(entry::Entry a, entry::Entry b) {
+    if (a.name != b.name || a.description != b.description || a.repository != b.repository || a.license != b.license) return false;
+    if (a.keywords.join("\n") != b.keywords.join("\n") || a.owners.join("\n") != b.owners.join("\n")) return false;
+    if (a.versions.len != b.versions.len) return false;
+    for i in 0..a.versions.len {
+      entry::Version x = a.versions[i];
+      entry::Version y = b.versions[i];
+      if (x.version != y.version || x.tag != y.tag || x.commit != y.commit || x.moxy != y.moxy || x.yanked != y.yanked) return false;
+    }
+    return true;
+  }
+
+  // versions to look up: new ones, and all of them when the repository changed
+  entry::Version[] changed_versions(entry::Entry? before, entry::Entry now) {
+    if (before == null) return now.versions;
+    entry::Entry b = before!;
+    if (b.repository != now.repository) return now.versions;
+    entry::Version[] out = [];
+    for v in now.versions {
+      long i = find(b, v.version);
+      if (i < 0 || b.versions[i].tag != v.tag || b.versions[i].commit != v.commit) out.push(v);
+    }
+    return out;
+  }
+
+  // the rules between main (`old`) and the pull request (`now`); `whole` is false
+  // when only some files were given, so a missing file isn't a removal
+  Finding[] compare(map[string, entry::Entry] old, map[string, entry::Entry] now, string author, bool whole) {
+    Finding[] out = [];
+    for file in now.keys() {
+      string rel = "packages/" + file;
+      entry::Entry e = now[file];
+      if (!old.has(file)) {
+        if (author.len > 0 && !owns(e, author)) out.push(Finding{ .file = rel, .msg = "a new package must list its author, \(author), in owners" });
+        continue;
+      }
+      entry::Entry b = old[file];
+      if (same(b, e)) continue;
+      if (author.len > 0 && !owns(b, author)) {
+        out.push(Finding{ .file = rel, .msg = "\(author) is not an owner of \(b.name) (owners: \(b.owners.join(", "))); an owner or an index maintainer has to make this change" });
+      }
+      for v in b.versions {
+        long i = find(e, v.version);
+        if (i < 0) {
+          out.push(Finding{ .file = rel, .msg = "version \(v.version) was removed; published versions stay, set yanked: true instead" });
+        } else if (e.versions[i].tag != v.tag || e.versions[i].commit != v.commit) {
+          out.push(Finding{ .file = rel, .msg = "version \(v.version) changed its tag or commit; a published version can't change, publish a new one" });
+        }
+      }
+    }
+    if (whole) {
+      for file in old.keys() {
+        if (!now.has(file)) out.push(Finding{ .file = "packages/" + file, .msg = "removing a package needs an index maintainer; to retire a version, yank it" });
+      }
+    }
+    return out;
+  }
+}

@@ -1,0 +1,67 @@
+/* home: the hero, then the list with its search. The hero follows
+   moxy.codes' home.css. */
+.home section { padding: 48px 0; }
+.home section + section { border-top: 1px solid var(--line); }
+
+.hero { padding-top: 40px !important; }
+.hero-text { display: grid; gap: 20px; }
+.hero h1 {
+  margin: 0;
+  font-size: clamp(3rem, 11vw, 6.75rem);
+  font-weight: 800;
+  letter-spacing: -0.05em;
+  line-height: 0.92;
+  overflow-wrap: normal;
+}
+.hero .label a { color: var(--ink); }
+.lede { margin: 0; max-width: 68ch; font-size: clamp(1.05rem, 1.6vw, 1.2rem); color: var(--dim); }
+.lede code, .lede a { color: var(--ink); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 20px 0 0; }
+
+@keyframes settle { from { opacity: 0; transform: translateY(10px); } }
+.hero h1 { animation: settle 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.hero-side { animation: settle 0.6s 0.08s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+.browse-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; align-items: start; }
+.browse-list { min-width: 0; }
+.browse-side .panel { margin: 0; }
+.note { color: var(--dim); font-size: 15px; margin-top: 16px; max-width: 68ch; }
+
+/* search: shown only when the script runs, since it is what filters */
+.find { display: grid; gap: 8px; margin-bottom: 20px; }
+.find input {
+  width: 100%; min-height: 48px; padding: 0 14px;
+  border: 1px solid var(--edge); border-radius: var(--radius);
+  background: var(--panel); color: var(--ink); font: 16px var(--sans);
+}
+.find input::placeholder { color: var(--dim); opacity: 1; }
+.find input:focus-visible { outline-offset: 1px; }
+.find-status { margin: 0; min-height: 1.4em; color: var(--dim); font: 12.5px var(--mono); }
+.find:not([hidden]) + .count { display: none; }
+
+.pkgs { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.pkgs li { border-bottom: 1px solid var(--line); }
+.pkgs a {
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: baseline;
+  padding: 16px 4px; text-decoration: none;
+}
+.pkgs a:hover { background: var(--raise); color: var(--ink); }
+.pkgs a:hover .pkg-name { color: var(--amber); }
+.pkg-name { font: 700 17px var(--mono); }
+.pkg-ver { color: var(--dim); font: 13px var(--mono); }
+.pkg-desc { grid-column: 1 / -1; color: var(--dim); }
+.pkgs .pkg-kws { grid-column: 1 / -1; }
+.pkg-kws { display: flex; flex-wrap: wrap; gap: 6px; }
+.kw { padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--dim); font: 12px/1.6 var(--mono); }
+
+.empty { padding: 32px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.empty p:last-child { margin: 8px 0 0; max-width: 60ch; }
+
+@media (min-width: 1024px) {
+  .home section { padding: 72px 0; }
+  .hero { padding-top: 64px !important; }
+  .hero-text { grid-template-columns: auto minmax(0, 1fr); align-items: end; column-gap: 56px; }
+  .hero-text > .label { grid-column: 1 / -1; }
+  .browse-grid { grid-template-columns: minmax(0, 1fr) 360px; column-gap: 48px; }
+  .browse-side { position: sticky; top: 24px; }
+}

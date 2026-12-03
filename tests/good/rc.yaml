@@ -1,0 +1,11 @@
+name: rc
+description: semver order
+repository: https://example.com/u/rc
+license: MIT
+owners: [u]
+versions:
+  - {version: 1.0.0, tag: v1.0.0, commit: "1111111111111111111111111111111111111111"}
+  - {version: 1.0.0-rc.10, tag: v1.0.0-rc.10, commit: "2222222222222222222222222222222222222222"}
+  - {version: 1.0.0-rc.9, tag: v1.0.0-rc.9, commit: "3333333333333333333333333333333333333333"}
+  - {version: 1.0.0-beta, tag: v1.0.0-beta, commit: "4444444444444444444444444444444444444444"}
+  - {version: 1.0.0-2, tag: v1.0.0-2, commit: "5555555555555555555555555555555555555555"}

@@ -1,0 +1,35 @@
+/* a package's page */
+.pkg { padding-top: 32px; }
+.pkg .label a { color: var(--dim); }
+.pkg h1 { margin: 12px 0 12px; font-size: clamp(2.25rem, 6vw, 3.75rem); font-weight: 800; letter-spacing: -0.04em; overflow-wrap: anywhere; }
+.pkg h1 .pkg-ver { font-size: 0.35em; letter-spacing: 0; vertical-align: middle; }
+.pkg .lede { margin-bottom: 32px; }
+.pkg h2 { margin: 48px 0 12px; font-size: 1.5rem; }
+.pkg-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; align-items: start; }
+.pkg-main { min-width: 0; }
+.pkg-main .panel { margin: 0; }
+
+.pkg-facts { display: grid; gap: 0; margin: 0; border-top: 1px solid var(--line); }
+.pkg-facts > div { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.pkg-facts dt { margin-bottom: 4px; }
+.pkg-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+/* versions scroll sideways inside themselves, never the page */
+.versions { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 14.5px; line-height: 1.5; }
+.versions th, .versions td { padding: 8px 18px 8px 0; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.versions th { font: 600 11.5px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+.versions td:first-child { font: 600 14px var(--mono); }
+.is-yanked td { color: var(--dim); }
+.is-yanked td:first-child { text-decoration: line-through; text-decoration-color: var(--edge); }
+.yanked {
+  display: inline-block; margin-left: 6px; padding: 0 6px;
+  border: 1px solid var(--edge); border-radius: var(--radius);
+  font: 600 10.5px/1.6 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim);
+}
+.pkg .edit { margin-top: 40px; color: var(--dim); font-size: 14px; }
+
+@media (min-width: 1024px) {
+  .pkg { padding-top: 48px; }
+  .pkg-grid { grid-template-columns: minmax(0, 1fr) 300px; column-gap: 56px; }
+  .pkg-facts { position: sticky; top: 24px; }
+}

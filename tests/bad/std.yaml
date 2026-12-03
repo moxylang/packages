@@ -1,0 +1,14 @@
+name: std
+description: Reserved
+repository: https://github.com/a/std
+license: MIT
+owners: [a, A]
+keywords: [x, x, Upper]
+versions:
+  - version: "1.0"
+    tag: v1.0
+    commit: "0123456789012345678901234567890123456789"
+  - version: 1.0.1
+    tag: v1.0
+    commit: "0123456789012345678901234567890123456789"
+    yanked: maybe

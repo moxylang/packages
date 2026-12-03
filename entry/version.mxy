@@ -1,0 +1,82 @@
+// Version numbers: MAJOR.MINOR.PATCH with an optional -prerelease, ordered as
+// semver orders them (a prerelease sorts below its release).
+
+namespace version {
+  bool digit(char c) { return c >= '0' && c <= '9'; }
+
+  // a run of digits from s[*at] with no leading zero; -1 if there is none
+  long number(string s, long *at) {
+    long i = *at;
+    if (i >= s.len || !digit(s[i])) return -1;
+    if (s[i] == '0' && i + 1 < s.len && digit(s[i + 1])) return -1;
+    long n = 0;
+    while (i < s.len && digit(s[i])) {
+      n = n * 10 + (s[i] - '0');
+      i++;
+    }
+    *at = i;
+    return n;
+  }
+
+  bool ident_char(char c) { return digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '.'; }
+
+  bool valid(string s) {
+    long at = 0;
+    for k in 0..3 {
+      if (number(s, &at) < 0) return false;
+      if (k < 2) {
+        if (at >= s.len || s[at] != '.') return false;
+        at++;
+      }
+    }
+    if (at == s.len) return true;
+    if (s[at] != '-' || at + 1 == s.len) return false;
+    for i in at + 1..s.len {
+      if (!ident_char(s[i])) return false;
+    }
+    return true;
+  }
+
+  int cmp_ident(string a, string b) {
+    bool na = a.len > 0;
+    bool nb = b.len > 0;
+    for c in a.chars() { na = na && digit(c); }
+    for c in b.chars() { nb = nb && digit(c); }
+    if (na && nb) {
+      if (a.len != b.len) return a.len < b.len ? -1 : 1;
+    } else if (na != nb) {
+      return na ? -1 : 1;
+    }
+    // ASCII order, as semver compares identifiers with letters
+    long n = a.len < b.len ? a.len : b.len;
+    for i in 0..n {
+      if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+    }
+    return a.len == b.len ? 0 : a.len < b.len ? -1 : 1;
+  }
+
+  // <0, 0 or >0, for valid versions
+  int cmp(string a, string b) {
+    long i = 0;
+    long j = 0;
+    for k in 0..3 {
+      long x = number(a, &i);
+      long y = number(b, &j);
+      if (x != y) return x < y ? -1 : 1;
+      i++; // past the '.', or the '-' after the patch number
+      j++;
+    }
+    string pa = i < a.len ? a.slice(i, a.len) : "";
+    string pb = j < b.len ? b.slice(j, b.len) : "";
+    if (pa == pb) return 0;
+    if (pa.len == 0) return 1;
+    if (pb.len == 0) return -1;
+    string[] xs = pa.split(".");
+    string[] ys = pb.split(".");
+    for n in 0..(xs.len < ys.len ? xs.len : ys.len) {
+      int c = cmp_ident(xs[n], ys[n]);
+      if (c != 0) return c;
+    }
+    return xs.len == ys.len ? 0 : xs.len < ys.len ? -1 : 1;
+  }
+}

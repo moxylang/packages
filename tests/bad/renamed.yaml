@@ -1,0 +1,9 @@
+name: other
+description: x
+repository: https://github.com/a/b
+license: MIT
+owners: [a]
+versions:
+  - version: 1.0.0
+    tag: v1.0.0
+    commit: "0123456789012345678901234567890123456789"

@@ -1,0 +1,74 @@
+// Pages rendered from the repository's markdown: README.md is the publishing
+// guide and docs/schema.md the entry schema. Links between them stay on the
+// site; links to other files in the repository go to GitHub.
+#include "std/io.mxy"
+#include "../pkg/page.mxy"
+
+namespace pages {
+  struct Source {
+    string src; // in the repository
+    string url;
+    string section;
+  }
+
+  Source[] all() {
+    return [
+      Source{ .src = "README.md", .url = "/publish", .section = "publish" },
+      Source{ .src = "docs/schema.md", .url = "/schema", .section = "schema" },
+    ];
+  }
+
+  string dirname(string p) {
+    long i = p.len - 1;
+    while (i >= 0 && p[i] != '/') i--;
+    return i <= 0 ? "." : p.slice(0, i);
+  }
+
+  string link(site::Config c, string src, string href) {
+    if (md::external(href) || href.starts_with("#") || href.starts_with("//") || href.starts_with("/")) return href;
+    string[] parts = href.split("#");
+    string frag = parts.len > 1 && parts[1].len > 0 ? "#" + parts[1] : "";
+    string target = util::normalize(dirname(src) + "/" + util::decode(parts[0]));
+    for p in all() {
+      if (p.src == target) return p.url + frag;
+    }
+    string abs = path_join(c.root, target);
+    if (!target.starts_with("../") && fs::exists(abs)) return (fs::is_dir(abs) ? site::gh_tree() : site::gh_blob()) + target + frag;
+    eprintln("  warning: \(src): link target not found: \(href)");
+    return href;
+  }
+
+  // the first paragraph's text, cut to 160 characters
+  string describe(string title, string html) {
+    long a = md::find(html, "<p>", 0);
+    if (a < 0) return title;
+    long b = md::find(html, "</p>", a + 3);
+    if (b < 0) return title;
+    return util::clip(md::trim(util::squeeze(util::strip_tags(html.slice(a + 3, b), ""))), 160, 157);
+  }
+
+  string toc(md::Heading[] headings) {
+    string items = "";
+    for h in headings {
+      if (h.depth == 2) items += "<li><a href=\"#\(h.id)\">\(util::esc(h.text))</a></li>";
+    }
+    if (items.len == 0) return "";
+    return "<nav class=\"toc\" aria-label=\"On this page\"><h2 class=\"label\">On this page</h2><ul>\(items)</ul></nav>";
+  }
+
+  void build(site::Config c, assets::Assets a) {
+    for p in all() {
+      string text = fs::read_text(path_join(c.root, p.src)).unwrap();
+      md::Rendered r = md::render(text, (string href) => link(c, p.src, href));
+      string main = "<div class=\"wrap docs wide\">\n<div class=\"docs-main\">\n<article class=\"prose\">\n\n" + r.html
+        + "\n</article>\n<p class=\"edit\"><a href=\"\(site::gh_blob())\(p.src)\">Edit this page on GitHub</a></p>\n</div>\n" + toc(r.headings) + "\n</div>";
+      util::write(c, p.url + ".html", layout::shell(c, a, layout::Shell{
+        .path = p.url,
+        .title = r.title.len > 0 ? r.title : p.src,
+        .description = describe(r.title, r.html),
+        .section = p.section,
+        .main = main,
+      }));
+    }
+  }
+}

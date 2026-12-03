@@ -1,0 +1,13 @@
+name: Bad
+description: ""
+repository: git@github.com:x/y
+license: "MIT; rm -rf"
+owners: []
+extra: 1
+versions:
+  - version: 2.0.0
+    tag: "--upload-pack=x"
+    commit: abc
+  - version: 3.0.0
+    tag: v3.0.0
+    commit: "0000000000000000000000000000000000000000"

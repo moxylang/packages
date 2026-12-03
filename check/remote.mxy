@@ -1,0 +1,44 @@
+// What a repository says now, through `git ls-remote`: that it can be reached,
+// and that each version's tag still points at the commit the entry lists.
+
+namespace remote {
+  // tag -> commit, the peeled commit for an annotated tag; null when git failed
+  map[string, string]? tags(string repo, string[] names) {
+    string[] argv = ["ls-remote", repo];
+    for n in names {
+      argv.push("refs/tags/" + n);
+      argv.push("refs/tags/" + n + "^{}");
+    }
+    // no prompt for a private or missing repository: fail instead
+    Result<process::Output, IoError> run = process::Command::new("git").args(argv).setenv("GIT_TERMINAL_PROMPT", "0").output();
+    if (run.is_err()) return null;
+    process::Output o = run.unwrap();
+    if (!o.status.success()) return null;
+    map[string, string] out = {};
+    for line in o.out.split("\n") {
+      long tab = line.find("\t");
+      if (tab < 0) continue;
+      string sha = line.slice(0, tab);
+      string full = line.slice(tab + 1, line.len).trim();
+      if (!full.starts_with("refs/tags/")) continue;
+      string ref = full.slice(10, full.len);
+      if (ref.ends_with("^{}")) out[ref.slice(0, ref.len - 3)] = sha;
+      else if (!out.has(ref)) out[ref] = sha;
+    }
+    return out;
+  }
+
+  string[] verify(string repo, entry::Version[] versions) {
+    string[] names = [];
+    for v in versions { names.push(v.tag); }
+    map[string, string]? found = tags(repo, names);
+    if (found == null) return ["\(repo) can't be reached with git ls-remote (is it public?)"];
+    map[string, string] got = found!;
+    string[] out = [];
+    for v in versions {
+      if (!got.has(v.tag)) out.push("\(v.version): \(repo) has no tag \(v.tag)");
+      else if (got[v.tag] != v.commit) out.push("\(v.version): tag \(v.tag) points at \(got[v.tag]), not \(v.commit)");
+    }
+    return out;
+  }
+}

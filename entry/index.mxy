@@ -1,0 +1,157 @@
+// An index entry, packages/<name>.yaml (docs/schema.md): read from YAML,
+// checked against the schema, and written back in the form `moxy publish`
+// writes. The validator and the site generator share it.
+#include "std/fs.mxy"
+#include "std/path.mxy"
+#include "yaml.mxy"
+#include "version.mxy"
+#include "rules.mxy"
+
+namespace entry {
+  struct Version {
+    string version;
+    string tag;
+    string commit;
+    string moxy; // the oldest compiler it builds with, or ""
+    bool yanked;
+  }
+
+  struct Entry {
+    string file; // where it was read from
+    string name;
+    string description;
+    string repository;
+    string license;
+    string[] keywords;
+    string[] owners;
+    Version[] versions; // newest first
+  }
+
+  struct Read {
+    Entry e;
+    string[] problems; // empty when the entry is valid
+    bool parsed; // false when the YAML itself didn't parse
+  }
+
+  string[] top_keys() { return ["name", "description", "repository", "license", "keywords", "owners", "versions"]; }
+  string[] version_keys() { return ["version", "tag", "commit", "moxy", "yanked"]; }
+
+  // versions.1 as the client prints it, versions[1]
+  string shown(string path) {
+    long dot = path.find(".");
+    return dot < 0 ? path : path.slice(0, dot) + "[" + path.slice(dot + 1, path.len).replace(".", "].") + "]";
+  }
+
+  // a string at path; "" when absent, with a problem when it isn't a string
+  string scalar_at(yaml::Doc d, string path, string[] *problems) {
+    string k = yaml::kind(d, path);
+    if (k == "") return "";
+    if (k != "str") {
+      (*problems).push("\(shown(path)) must be a string");
+      return "";
+    }
+    return d.vals[path];
+  }
+
+  string[] strings(yaml::Doc d, string path, string[] *problems) {
+    string[] out = [];
+    string k = yaml::kind(d, path);
+    if (k == "" || (k == "str" && d.vals[path] == "")) return out;
+    if (k != "seq") {
+      (*problems).push("\(shown(path)) must be a list of strings");
+      return out;
+    }
+    for i in 0..yaml::count(d, path) {
+      string p = yaml::join(path, "\(i)");
+      if (yaml::kind(d, p) == "str") out.push(d.vals[p]);
+      else (*problems).push("\(shown(p)) must be a string");
+    }
+    return out;
+  }
+
+  void unknown(yaml::Doc d, string path, string[] known, string[] *problems) {
+    for k in yaml::keys(d, path) {
+      if (!known.contains(k)) (*problems).push((path.len > 0 ? shown(path) + "." : "") + "unknown key '\(k)'");
+    }
+  }
+
+  // the entry in `text`, read from `file`, with every schema problem
+  Read read(string file, string text) {
+    string[] problems = [];
+    Entry e = Entry{ .file = file, .name = "", .description = "", .repository = "", .license = "", .keywords = [], .owners = [], .versions = [] };
+    yaml::Doc d = yaml::parse(text);
+    if (d.error.len > 0) {
+      problems.push("not valid YAML: \(d.error)");
+      return Read{ .e = e, .problems = problems, .parsed = false };
+    }
+    if (yaml::kind(d, "") != "map") {
+      problems.push("an entry must be a mapping of keys to values");
+      return Read{ .e = e, .problems = problems, .parsed = false };
+    }
+    unknown(d, "", top_keys(), &problems);
+    e.name = scalar_at(d, "name", &problems);
+    e.description = scalar_at(d, "description", &problems);
+    e.repository = scalar_at(d, "repository", &problems);
+    e.license = scalar_at(d, "license", &problems);
+    e.keywords = strings(d, "keywords", &problems);
+    e.owners = strings(d, "owners", &problems);
+    string vk = yaml::kind(d, "versions");
+    if (vk == "seq") {
+      for i in 0..yaml::count(d, "versions") {
+        string p = "versions.\(i)";
+        string label = "versions[\(i)]";
+        if (yaml::kind(d, p) != "map") {
+          problems.push("\(label) must be a mapping with version, tag and commit");
+          continue;
+        }
+        unknown(d, p, version_keys(), &problems);
+        string y = scalar_at(d, p + ".yanked", &problems);
+        if (y != "" && y != "true" && y != "false") problems.push("\(label).yanked must be true or false");
+        e.versions.push(Version{
+          .version = scalar_at(d, p + ".version", &problems),
+          .tag = scalar_at(d, p + ".tag", &problems),
+          .commit = scalar_at(d, p + ".commit", &problems),
+          .moxy = scalar_at(d, p + ".moxy", &problems),
+          .yanked = y == "true",
+        });
+      }
+    } else if (vk != "" && !(vk == "str" && d.vals["versions"] == "")) {
+      problems.push("versions must be a list");
+    }
+    for p in rules::check(e, path_file_name(file) ?? "") { problems.push(p); }
+    return Read{ .e = e, .problems = problems, .parsed = true };
+  }
+
+  Read load(string file) {
+    Result<string, IoError> text = fs::read_text(file);
+    if (text.is_err()) {
+      Entry none = Entry{ .file = file, .name = "", .description = "", .repository = "", .license = "", .keywords = [], .owners = [], .versions = [] };
+      return Read{ .e = none, .problems = ["cannot read \(file)"], .parsed = false };
+    }
+    return read(file, text.unwrap());
+  }
+
+  // every packages/*.yaml under root, sorted by name
+  string[] files(string root) {
+    string dir = path_join(root, "packages");
+    string[] out = [];
+    if (!fs::is_dir(dir)) return out;
+    string[] names = [];
+    for e in fs::read_dir(dir).unwrap() { names.push(e.name); }
+    names.sort();
+    for n in names {
+      if (n.ends_with(".yaml")) out.push(path_join(dir, n));
+    }
+    return out;
+  }
+
+  // the newest version that isn't yanked, or -1
+  long latest(Entry e) {
+    long best = -1;
+    for i in 0..e.versions.len {
+      Version v = e.versions[i];
+      if (!v.yanked && (best < 0 || version::cmp(v.version, e.versions[best].version) > 0)) best = i;
+    }
+    return best;
+  }
+}
