@@ -1,0 +1,18 @@
+name: "moxyui"
+description: "Native desktop UI: windows, layout, text, controls and accessibility"
+repository: "https://github.com/moxylang/ui"
+license: "MIT"
+keywords:
+  - "ui"
+  - "gui"
+  - "desktop"
+  - "macos"
+  - "window"
+  - "widgets"
+owners:
+  - "wess"
+versions:
+  - version: "0.1.0"
+    tag: "v0.1.0"
+    commit: "3ba9d6a990b352140fcfd73e3c39c45ac087b081"
+    moxy: "0.5.0"
